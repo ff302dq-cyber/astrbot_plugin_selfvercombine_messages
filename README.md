@@ -1,0 +1,2 @@
+# astrbot_plugin_selfvercombine_messages
+自用astrbot合并消息插件

@@ -1,7 +1,7 @@
 from astrbot.api.event import filter, AstrMessageEvent, MessageChain
 from astrbot.api.star import Context, Star, register
 from astrbot.api import logger
-from astrbot.api.message_components import Plain, Image, At, File, Reply, BaseMessageComponent
+from astrbot.api.message_components import Plain, Image, At, AtAll, File, Reply, BaseMessageComponent
 import asyncio
 import copy
 import fnmatch
@@ -82,7 +82,8 @@ class MessageBuffer:
         await self.add_components(event, [component])
 
     async def add_components(
-        self, event: AstrMessageEvent, components: list[BaseMessageComponent]
+        self, event: AstrMessageEvent, components: list[BaseMessageComponent],
+        should_wake: bool | None = None,
     ) -> None:
         sid = self.get_session_id(event)
         async with self.lock:
@@ -94,7 +95,12 @@ class MessageBuffer:
                     "timer": None,
                     "event": event,
                     "delay_task": None,
+                    "should_wake": False,
                 }
+            # 唤醒属于整个合并批次；后续普通补充消息不能清掉先前的有效唤醒。
+            if should_wake is None:
+                should_wake = bool(event.is_at_or_wake_command)
+            self.buffer_pool[sid]["should_wake"] |= should_wake
             # 只合并缓存副本，不修改原消息的 Plain 或 Image 组件。
             for component in snapshots:
                 if (
@@ -148,6 +154,11 @@ class MessageBuffer:
             if not event or not components:
                 self.buffer_pool.pop(sid, None)
                 return
+            if not buf.get("should_wake", False):
+                # 普通群聊/仅引用只短暂缓存，用于同一用户随后的唤醒消息。
+                # 没有有效唤醒就直接释放，绝不把 Reply 再送回内置唤醒检查。
+                self.buffer_pool.pop(sid, None)
+                return
             merged_str_parts = []
             for comp in components:
                 if isinstance(comp, Plain):
@@ -158,6 +169,8 @@ class MessageBuffer:
                 elif isinstance(comp, At):
                     # 保留At信息的文本表示
                     merged_str_parts.append(f"@{comp.qq}")
+                elif isinstance(comp, AtAll):
+                    merged_str_parts.append("@all")
                 elif isinstance(comp, File):
                     # 调用文件识别接口
                     merged_str_parts.append(await recognize_file_content(comp))
@@ -193,11 +206,13 @@ class MessageBuffer:
                 new_event = type(event)(**event_args)
                 new_event.is_wake = True
                 # 保留权限和插件启用范围；不继承原事件的临时文件清理清单。
-                for attr in ("role", "plugins_name", "is_at_or_wake_command"):
+                for attr in ("role", "plugins_name"):
                     if hasattr(event, attr):
                         setattr(new_event, attr, copy.deepcopy(getattr(event, attr)))
+                new_event.is_at_or_wake_command = bool(buf["should_wake"])
                 if hasattr(new_event, "set_extra"):
                     new_event.set_extra("is_combined_message", True)
+                    new_event.set_extra("combine_authorized_wake", bool(buf["should_wake"]))
                 if self.context:
                     self.context.get_event_queue().put_nowait(new_event)
                     logger.info("已将合并的多媒体消息推入事件队列以供LLM处理。")
@@ -222,7 +237,7 @@ class MessageBuffer:
             self.buffer_pool.clear()
 
 
-@register("combine_messages", "合并消息", "自动合并连续消息，防止刷屏", "2.2.1")
+@register("combine_messages", "合并消息", "自动合并连续消息，防止刷屏", "2.2.2")
 class CombineMessagesPlugin(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
@@ -244,6 +259,34 @@ class CombineMessagesPlugin(Star):
     async def terminate(self):
         # AstrBot 重载/卸载插件时释放尚未结算的图片快照和定时任务。
         await self.shutdown()
+
+    def has_explicit_group_wake(self, event: AstrMessageEvent) -> bool:
+        """只认本条正文的唤醒前缀/顶层 @，绝不把引用链当作唤醒来源。"""
+        config = self.context.get_config(umo=event.unified_msg_origin)
+        messages = event.message_obj.message
+        # waking_check 已从 event.message_str 移除唤醒词，原始 message_str 仍保留。
+        original_text = (event.message_obj.message_str or "").strip()
+        # 被引用语音的转写可能被核心追加进 message_str，只允许顶层正文提供前缀。
+        body_text = "".join(comp.text for comp in messages if isinstance(comp, Plain)).strip()
+        prefixes = config.get("wake_prefix", [])
+        if isinstance(prefixes, str):
+            prefixes = [prefixes]
+        first_at_other = bool(
+            messages and isinstance(messages[0], At)
+            and str(messages[0].qq) not in (str(event.get_self_id()), "all")
+        )
+        if not first_at_other and any(
+            isinstance(prefix, str) and original_text.startswith(prefix) and body_text.startswith(prefix)
+            for prefix in prefixes
+        ):
+            # 空前缀意味着用户主动配置了无前缀唤醒，遵循该设置。
+            return True
+        ignore_at_all = config.get("platform_settings", {}).get("ignore_at_all", False)
+        return any(
+            (isinstance(comp, At) and str(comp.qq) == str(event.get_self_id()))
+            or (isinstance(comp, AtAll) and not ignore_at_all)
+            for comp in messages
+        )
 
     def get_all_command_names(self) -> set[str]:
         # ---- 安全初始化，防止未经过 __init__ 时访问报错 ----
@@ -388,14 +431,30 @@ class CombineMessagesPlugin(Star):
         filter.EventMessageType.GROUP_MESSAGE | filter.EventMessageType.PRIVATE_MESSAGE
     )
     async def on_message(self, event: AstrMessageEvent, *args, **kwargs):
+        if hasattr(event, "get_extra") and event.get_extra("is_combined_message"):
+            # 二次入队会重新经过内置 Reply 唤醒检查，最终以本插件记录的授权为准。
+            allowed = event.get_extra("combine_authorized_wake") is True
+            event.is_at_or_wake_command = allowed
+            if not allowed:
+                event.stop_event()
+            return
         if (
-            (hasattr(event, "get_extra") and event.get_extra("is_combined_message"))
-            or
             hasattr(event.message_obj, "message_id")
             and isinstance(event.message_obj.message_id, str)
             and event.message_obj.message_id.startswith("combined-")
         ) or not self.enabled:
             return
+
+        should_wake = bool(event.is_at_or_wake_command)
+        if not event.is_private_chat():
+            try:
+                should_wake = self.has_explicit_group_wake(event)
+            except Exception as exc:
+                logger.warning("无法检查群聊唤醒（%s），本条不触发合并回复。", type(exc).__name__)
+                should_wake = False
+            # 命令/前缀跳过合并和缓存失败的分支也不能沿用引用唤醒标记。
+            # 已注册命令仍由核心选中的 handler 正常执行。
+            event.is_at_or_wake_command = should_wake
 
         msg_text = event.message_str.strip()
         all_commands = self.get_all_command_names()
@@ -437,12 +496,12 @@ class CombineMessagesPlugin(Star):
                     logger.debug(f"跳过组件前缀或命令：{plain_text[:20]}...")
                     continue
                 components_to_merge.append(comp)
-            elif isinstance(comp, (Image, At, File, Reply)):
+            elif isinstance(comp, (Image, At, AtAll, File, Reply)):
                 components_to_merge.append(comp)
 
         if components_to_merge:
             try:
-                await self.message_buffer.add_components(event, components_to_merge)
+                await self.message_buffer.add_components(event, components_to_merge, should_wake)
             except Exception as exc:
                 # 不终止原事件，让 AstrBot 继续处理，避免合并失败时吞掉消息。
                 logger.warning(

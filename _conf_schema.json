@@ -43,8 +43,9 @@
     ]
   },
   "drop_recalled": {
-    "description": "撤回的消息如果还在等待合并，就从这一批里摘掉，其余照常发给模型",
+    "description": "撤回的消息从合并里剔除",
     "type": "bool",
-    "default": true
+    "default": true,
+    "hint": "连发几句还在等待合并时撤回其中一句，只把这句摘掉，其余照常发给模型；全撤光则这批不回复。"
   }
 }

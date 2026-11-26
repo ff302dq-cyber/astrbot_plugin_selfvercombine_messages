@@ -1,6 +1,6 @@
 name: astrbot_plugin_selfvercombine_messages
 display_name: 消息合并
 desc: 自动合并短时间内连续发送的消息，防止刷屏 # 插件简短描述
-version: v2.3.0
+version: v2.4.0
 author: 彻夜燃烧 # 作者
 repo: https://github.com/ff302dq-cyber/astrbot_plugin_selfvercombine_messages  # 插件的仓库地址

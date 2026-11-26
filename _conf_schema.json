@@ -21,7 +21,10 @@
     "items": {
       "type": "string"
     },
-    "default": ["llm", "drc*"]
+    "default": [
+      "llm",
+      "drc*"
+    ]
   },
   "block_prefixes": {
     "description": "自定义屏蔽符号前缀列表",
@@ -30,6 +33,18 @@
     "items": {
       "type": "string"
     },
-    "default": ["/", "!",  ".", "。", "#", "%"]
+    "default": [
+      "/",
+      "!",
+      ".",
+      "。",
+      "#",
+      "%"
+    ]
+  },
+  "drop_recalled": {
+    "description": "撤回的消息如果还在等待合并，就从这一批里摘掉，其余照常发给模型",
+    "type": "bool",
+    "default": true
   }
 }

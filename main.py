@@ -91,26 +91,22 @@ class MessageBuffer:
             snapshots = [await snapshot_component(comp) for comp in components]
             if sid not in self.buffer_pool:
                 self.buffer_pool[sid] = {
-                    "components": [],
+                    "entries": [],
                     "timer": None,
                     "event": event,
                     "delay_task": None,
-                    "should_wake": False,
                 }
-            # 唤醒属于整个合并批次；后续普通补充消息不能清掉先前的有效唤醒。
             if should_wake is None:
                 should_wake = bool(event.is_at_or_wake_command)
-            self.buffer_pool[sid]["should_wake"] |= should_wake
-            # 只合并缓存副本，不修改原消息的 Plain 或 Image 组件。
-            for component in snapshots:
-                if (
-                    isinstance(component, Plain)
-                    and self.buffer_pool[sid]["components"]
-                    and isinstance(self.buffer_pool[sid]["components"][-1], Plain)
-                ):
-                    self.buffer_pool[sid]["components"][-1].text += f"，{component.text}"
-                else:
-                    self.buffer_pool[sid]["components"].append(component)
+            # 每条原消息单独存一份，这样撤回某一条时可以只把它摘掉。
+            # 唤醒属于整个批次，结算时按剩下的消息重新判断。
+            self.buffer_pool[sid]["entries"].append({
+                "id": str(getattr(event.message_obj, "message_id", "") or ""),
+                "self_id": str(event.get_self_id()),
+                "components": snapshots,
+                "wake": bool(should_wake),
+                "event": event,
+            })
             # Reset timer
             if self.buffer_pool[sid]["timer"]:
                 self.buffer_pool[sid]["timer"].cancel()
@@ -149,12 +145,31 @@ class MessageBuffer:
             buf = self.buffer_pool.get(sid)
             if not buf:
                 return
-            components = buf.get("components", [])
-            event = buf.get("event")
+            entries = buf.get("entries", [])
+            if not entries:
+                self.buffer_pool.pop(sid, None)
+                return
+            # 以最后一条还没撤回的消息作为新事件的模板。
+            event = entries[-1]["event"]
+            should_wake = any(e["wake"] for e in entries)
+            msg_ids = [e["id"] for e in entries if e["id"]]
+            # 只合并缓存副本，不修改原消息的 Plain 或 Image 组件。
+            components = []
+            for entry in entries:
+                for component in entry["components"]:
+                    component = copy.copy(component)
+                    if (
+                        isinstance(component, Plain)
+                        and components
+                        and isinstance(components[-1], Plain)
+                    ):
+                        components[-1].text += f"，{component.text}"
+                    else:
+                        components.append(component)
             if not event or not components:
                 self.buffer_pool.pop(sid, None)
                 return
-            if not buf.get("should_wake", False):
+            if not should_wake:
                 # 普通群聊/仅引用只短暂缓存，用于同一用户随后的唤醒消息。
                 # 没有有效唤醒就直接释放，绝不把 Reply 再送回内置唤醒检查。
                 self.buffer_pool.pop(sid, None)
@@ -209,10 +224,12 @@ class MessageBuffer:
                 for attr in ("role", "plugins_name"):
                     if hasattr(event, attr):
                         setattr(new_event, attr, copy.deepcopy(getattr(event, attr)))
-                new_event.is_at_or_wake_command = bool(buf["should_wake"])
+                new_event.is_at_or_wake_command = should_wake
                 if hasattr(new_event, "set_extra"):
                     new_event.set_extra("is_combined_message", True)
-                    new_event.set_extra("combine_authorized_wake", bool(buf["should_wake"]))
+                    new_event.set_extra("combine_authorized_wake", should_wake)
+                    # 撤回同步插件靠它把回复和原消息对上。
+                    new_event.set_extra("combined_message_ids", msg_ids)
                 if self.context:
                     self.context.get_event_queue().put_nowait(new_event)
                     logger.info("已将合并的多媒体消息推入事件队列以供LLM处理。")
@@ -222,6 +239,28 @@ class MessageBuffer:
                 logger.error(f"创建或推送合并多媒体消息事件失败: {e}", exc_info=True)
             finally:
                 self.buffer_pool.pop(sid, None)
+
+    async def remove_message(self, self_id: str, msg_id: str) -> bool:
+        """撤回的消息如果还在等待合并，就把它从这一批里摘掉，其余照常合并。"""
+        async with self.lock:
+            for sid, buf in list(self.buffer_pool.items()):
+                entries = buf.get("entries", [])
+                kept = [
+                    e for e in entries
+                    if not (e["id"] == msg_id and e["self_id"] == self_id)
+                ]
+                if len(kept) == len(entries):
+                    continue
+                buf["entries"] = kept
+                if not kept:
+                    # 整批都撤光了，直接作废，不再回复。
+                    for key in ("timer", "delay_task"):
+                        task = buf.get(key)
+                        if task:
+                            task.cancel()
+                    self.buffer_pool.pop(sid, None)
+                return True
+        return False
 
     async def shutdown(self) -> None:
         async with self.lock:
@@ -237,7 +276,7 @@ class MessageBuffer:
             self.buffer_pool.clear()
 
 
-@register("combine_messages", "合并消息", "自动合并连续消息，防止刷屏", "2.2.2")
+@register("combine_messages", "合并消息", "自动合并连续消息，防止刷屏", "2.3.0")
 class CombineMessagesPlugin(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
@@ -426,6 +465,23 @@ class CombineMessagesPlugin(Star):
             except Exception as e2:
                 logger.error(f"回复消息失败: {e2}")
                 yield event.plain_result(error_msg)
+
+    @filter.event_message_type(filter.EventMessageType.ALL, priority=200000)
+    async def on_recall(self, event: AstrMessageEvent, *args, **kwargs):
+        """撤回通知：把还在等待合并的那条消息摘掉。不 stop_event，留给撤回同步插件继续处理。"""
+        raw = getattr(event.message_obj, "raw_message", None)
+        if not isinstance(raw, dict) or raw.get("post_type") != "notice":
+            return
+        if raw.get("notice_type") not in ("group_recall", "friend_recall"):
+            return
+        if not self.config.get("drop_recalled", True):
+            return
+        self_id = str(raw.get("self_id") or event.get_self_id())
+        if str(raw.get("user_id")) == self_id:
+            return
+        msg_id = str(raw.get("message_id"))
+        if await self.message_buffer.remove_message(self_id, msg_id):
+            logger.info(f"撤回的消息已从合并缓存中移除: {msg_id}")
 
     @filter.event_message_type(
         filter.EventMessageType.GROUP_MESSAGE | filter.EventMessageType.PRIVATE_MESSAGE

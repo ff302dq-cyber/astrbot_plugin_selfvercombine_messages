@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- 底：圆 -->
+  <circle cx="256" cy="256" r="240" fill="#6C63E8"/>
+  <g transform="translate(-14 -18)">
+  <!-- 消息气泡 -->
+  <path fill="#FFFFFF" d="M 150 128 H 362 A 46 46 0 0 1 408 174 V 286 A 46 46 0 0 1 362 332 H 214 L 160 374 V 332 H 150 A 46 46 0 0 1 104 286 V 174 A 46 46 0 0 1 150 128 Z"/>
+  <!-- 文字条 -->
+  <rect x="150" y="186" width="180" height="26" rx="13" fill="#D9D6FB"/>
+  <rect x="150" y="242" width="118" height="26" rx="13" fill="#D9D6FB"/>
+  <!-- 贴上去的小表情：底色圆做缺口，再放薄荷绿圆 -->
+  <circle cx="362" cy="340" r="86" fill="#6C63E8"/>
+  <circle cx="362" cy="340" r="66" fill="#6FE0C6"/>
+  <circle cx="338" cy="326" r="10" fill="#3F3A99"/>
+  <circle cx="386" cy="326" r="10" fill="#3F3A99"/>
+  <path d="M 336 352 Q 362 380 388 352" fill="none" stroke="#3F3A99" stroke-width="12" stroke-linecap="round"/>
+  </g>
+</svg>

@@ -1,10 +1,6 @@
-name: astrbot_plugin_tiebiaoqing
-display_name: 贴小表情
-desc: 给群消息贴表情回应：路过贴、点名贴、跟贴、LLM主动贴，多bot同群自动协调不扎堆
-help: 见 README
-version: v1.0
-author: 菌菌自用
-repo: ""
-support_platforms:
-  - aiocqhttp
-astrbot_version: ">=4.13.0"
+name: astrbot_plugin_selfvercombine_messages
+display_name: 消息合并
+desc: 自动合并短时间内连续发送的消息，防止刷屏 # 插件简短描述
+version: v2.4.0
+author: 彻夜燃烧 # 作者
+repo: https://github.com/ff302dq-cyber/astrbot_plugin_selfvercombine_messages  # 插件的仓库地址

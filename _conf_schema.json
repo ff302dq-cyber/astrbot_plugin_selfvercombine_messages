@@ -1,225 +1,51 @@
 {
-    "enabled": {
-        "description": "总开关",
-        "type": "bool",
-        "default": true
+  "enabled": {
+    "description": "是否启用消息合并",
+    "type": "bool",
+    "default": true
+  },
+  "interval_time": {
+    "description": "合并消息的最大间隔（秒）",
+    "type": "float",
+    "default": 3
+  },
+  "initial_delay": {
+    "description": "首次消息后的延迟（秒）",
+    "type": "float",
+    "default": 0.5
+  },
+  "extra_commands": {
+    "description": "自定义屏蔽指令列表",
+    "hint": "插件会自动屏蔽指令类消息，防止二次响应。支持 * 通配符，例如 drc* 可匹配 drc、drc1、drc10。",
+    "type": "list",
+    "items": {
+      "type": "string"
     },
-    "debug_log": {
-        "description": "排查日志",
-        "type": "bool",
-        "hint": "打开后每条群消息的路过贴判断(贴/没贴及原因)都会写进日志。平时关掉; 也可以用 /贴表情状态 看最近几条",
-        "default": false
+    "default": [
+      "llm",
+      "drc*"
+    ]
+  },
+  "block_prefixes": {
+    "description": "自定义屏蔽符号前缀列表",
+    "hint": "遇到这些前缀的消息将不会被合并，如：'/', '!', '！', '.', '。', '#', '%'",
+    "type": "list",
+    "items": {
+      "type": "string"
     },
-    "character": {
-        "description": "我是谁",
-        "type": "string",
-        "options": [
-            "自定义",
-            "甲木",
-            "乙木",
-            "丙火",
-            "丁火",
-            "戊土",
-            "己土",
-            "庚金",
-            "辛金",
-            "壬水",
-            "癸水"
-        ],
-        "hint": "选这个bot扮演的角色, 决定默认用「角色表情预设」里的哪一行。选「自定义」就用自定义表情池或通用池",
-        "default": "自定义"
-    },
-    "peer_ids": {
-        "description": "同伴bot名单",
-        "type": "list",
-        "hint": "只填装了本插件、而且开着的bot的QQ号, 每个bot填同一份(含自己也行)。名单里混进没装插件的bot, 轮到它的那些消息就没人贴。全群概率、最多几个bot 这两项也要各bot填一样。不填就是单bot模式, 各bot各自掷骰子",
-        "default": []
-    },
-    "ignore_ids": {
-        "description": "不贴名单",
-        "type": "list",
-        "hint": "这些QQ号发的消息不贴, 他们贴的表情也不跟",
-        "default": []
-    },
-    "reserved_emojis": {
-        "description": "保留表情",
-        "type": "list",
-        "hint": "这些表情留给别的插件当信号用(比如 bill 欠费时贴「可怜」), 本插件在任何情况下都不会贴, 也不会跟贴。写法同表情池",
-        "default": [
-            "可怜"
-        ]
-    },
-    "skip_wake_msgs": {
-        "description": "跳过唤醒本bot的消息",
-        "type": "bool",
-        "hint": "默认关闭: 所有消息都可能被路过贴, 包括@本bot的。打开后, 唤醒本bot的消息不做路过贴, 可以避免和 bill 欠费时贴的表情挤在同一条消息上",
-        "default": false
-    },
-    "groups": {
-        "description": "生效群",
-        "type": "list",
-        "hint": "只在这些群贴表情, 留空表示所有群",
-        "default": []
-    },
-    "delay_min": {
-        "description": "最短延迟秒数",
-        "type": "float",
-        "hint": "决定贴之后随机等一会再贴, 显得更像真人",
-        "slider": {
-            "min": 0,
-            "max": 10,
-            "step": 0.5
-        },
-        "default": 1.0
-    },
-    "delay_max": {
-        "description": "最长延迟秒数",
-        "type": "float",
-        "hint": "",
-        "slider": {
-            "min": 0,
-            "max": 30,
-            "step": 0.5
-        },
-        "default": 6.0
-    },
-    "quiet_hours": {
-        "description": "安静时段",
-        "type": "string",
-        "hint": "这段时间完全不贴, 格式如 02:00-08:00, 支持跨午夜, 留空不启用。按服务器本地时间",
-        "default": ""
-    },
-    "emoji_pool": {
-        "description": "自定义表情池",
-        "type": "list",
-        "hint": "填了就覆盖角色预设。每行一个: 表情名(如 赞、doge、托腮)、QQ表情数字ID、或emoji字符(如 🔥, 只能用QQ贴表情面板里有的那几十个); 后面加 *数字 表示权重, 如 赞*3",
-        "default": []
-    },
-    "pool_table": {
-        "description": "角色表情预设",
-        "type": "list",
-        "hint": "格式: 角色=表情,表情*权重,... 「我是谁」选了哪个角色就用哪一行。没填自定义表情池时生效。各角色可以有重复的表情",
-        "default": [
-            "甲木=赞*3,抱拳*2,OK,微笑,鼓掌,奋斗,你真棒棒,收到,拥抱,茶,比心,666,👍,💪,笑哭",
-            "乙木=玫瑰*3,托腮*2,可爱,比心,茶,害羞,花朵脸,贴贴,偷笑,🌹,🍓,💗,爱心,吃糖,笑哭",
-            "丙火=太阳*3,🔥*2,庆祝,喝彩,憨笑,狂笑,666,打call,🎉,☀,赞,耶,鼓掌,笑哭,💪",
-            "丁火=月亮*3,✨*2,暗中观察,托腮,茶,仔细分析,睁眼,💤,☕,微笑,哦,🐳,问号脸,吃瓜",
-            "戊土=抱拳*3,敬礼*2,赞,OK,酷,奋斗,收到,坚强,💪,👊,666,牛啊,鼓掌,拥抱,🍞",
-            "己土=爱心*3,拥抱*2,蛋糕,西瓜,可爱,期待,🍎,🍉,🍓,🍞,贴贴,吃糖,比心,微笑,💝",
-            "庚金=敬礼*3,抱拳*2,OK,面无表情,酷,收到,哦,👊,💪,赞,坚强,暗中观察,☕",
-            "辛金=doge*3,坏笑*2,我酸了,问号脸,吃瓜,呵呵哒,嫌弃,斜眼笑,魔鬼笑,😏,😒,菜汪,尊嘟假嘟,白眼,裂开",
-            "壬水=摸鱼*3,doge*2,吃瓜,笑哭,挥手,酷,🍺,🍻,💤,打招呼,无眼笑,狂笑,666,我想开了,大怨种",
-            "癸水=暗中观察*3,喵喵*2,委屈,害羞,棒棒糖,捂脸,偷感,求放过,🐳,🍧,💦,吃糖,拜托,汪汪,托腮"
-        ]
-    },
-    "passerby": {
-        "description": "路过贴",
-        "type": "object",
-        "hint": "群里每条消息(群友、其他bot、唤醒本bot的、本bot自己发的)都可能被贴。全群共享骰子决定贴不贴、谁来贴, 选中的bot再按比例决定是让模型读内容挑表情, 还是随机挑",
-        "items": {
-            "prob": {
-                "description": "全群贴表情概率",
-                "type": "float",
-                "hint": "每条消息被bot贴表情的概率(填了同伴名单时全群一起算, 不随bot数量膨胀)",
-                "slider": {
-                    "min": 0,
-                    "max": 1,
-                    "step": 0.01
-                },
-                "default": 0.05
-            },
-            "max_bots": {
-                "description": "每条消息最多几个bot贴",
-                "type": "int",
-                "hint": "实际人数在 1 ~ 这个数之间随机, 全群一致",
-                "slider": {
-                    "min": 1,
-                    "max": 10,
-                    "step": 1
-                },
-                "default": 2
-            },
-            "cd": {
-                "description": "冷却秒数",
-                "type": "int",
-                "hint": "同一个bot在同一个群里两次路过贴的最短间隔",
-                "slider": {
-                    "min": 0,
-                    "max": 600,
-                    "step": 5
-                },
-                "default": 30
-            },
-            "llm_ratio": {
-                "description": "模型挑表情的比例",
-                "type": "float",
-                "hint": "选中贴表情后, 有这么大概率让模型读消息内容、按人设从表情池里挑; 其余随机挑。0 表示全随机, 1 表示全交给模型。每次模型挑表情都会调用一次模型",
-                "slider": {
-                    "min": 0,
-                    "max": 1,
-                    "step": 0.05
-                },
-                "default": 0.5
-            },
-            "llm_provider_id": {
-                "description": "挑表情用的模型",
-                "type": "string",
-                "hint": "填模型提供商 ID 可以单独指定一个便宜的模型; 留空用当前默认模型",
-                "default": ""
-            },
-            "llm_bill_sender": {
-                "description": "向消息发送人计费",
-                "type": "bool",
-                "hint": "默认关闭: 挑表情的花费不记到任何人头上(走共用余额)。打开后通过 bill 按消息发送人扣费, 余额不足时改为随机挑",
-                "default": false
-            },
-            "llm_template": {
-                "description": "挑表情提示词",
-                "type": "text",
-                "hint": "可用占位符 {sender} 发送人昵称、{message} 消息内容、{candidates} 候选表情。系统提示词会自动带上当前人设",
-                "default": "群里{sender}刚发了一条消息，你要用 QQ 的「贴表情」功能给它一个回应，就像群友长按消息贴个表情那样，不用说话。\n消息：「{message}」\n候选表情：{candidates}\n按你的人设和消息内容，从候选表情里挑一个最贴切的。只输出这个表情本身，不要任何解释。"
-            }
-        }
-    },
-    "follow": {
-        "description": "跟贴",
-        "type": "object",
-        "hint": "有人给消息贴了表情, bot跟着贴同一个。注意: 不少协议端只上报贴在bot自己消息上的表情, 这种情况下只有被贴的那个bot能看到并跟贴",
-        "items": {
-            "prob": {
-                "description": "跟贴概率",
-                "type": "float",
-                "hint": "有人贴表情时, 有bot跟贴的概率(填了同伴名单时全群一起算)",
-                "slider": {
-                    "min": 0,
-                    "max": 1,
-                    "step": 0.05
-                },
-                "default": 0.3
-            },
-            "max_bots": {
-                "description": "每次最多几个bot跟",
-                "type": "int",
-                "hint": "实际人数在 1 ~ 这个数之间随机",
-                "slider": {
-                    "min": 1,
-                    "max": 10,
-                    "step": 1
-                },
-                "default": 2
-            }
-        }
-    },
-    "llm_tool": {
-        "description": "LLM 主动贴表情",
-        "type": "object",
-        "items": {
-            "enabled": {
-                "description": "开启",
-                "type": "bool",
-                "hint": "给模型一个 react_emoji 工具, 让角色自己决定要不要给对方的消息贴表情。不额外调用模型",
-                "default": true
-            }
-        }
-    }
+    "default": [
+      "/",
+      "!",
+      ".",
+      "。",
+      "#",
+      "%"
+    ]
+  },
+  "drop_recalled": {
+    "description": "撤回的消息从合并里剔除",
+    "type": "bool",
+    "default": true,
+    "hint": "连发几句还在等待合并时撤回其中一句，只把这句摘掉，其余照常发给模型；全撤光则这批不回复。"
+  }
 }

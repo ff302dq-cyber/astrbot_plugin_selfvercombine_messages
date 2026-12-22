@@ -1,6 +1,6 @@
 name: astrbot_plugin_selfvercombine_messages
 display_name: 消息合并
 desc: 把短时间内连发的消息合并成一次回复，还会挑着引用，水消息不引用
-version: "v2.5.0"
+version: "v2.6.0"
 author: 彻夜燃烧 # 作者
 repo: https://github.com/ff302dq-cyber/astrbot_plugin_selfvercombine_messages  # 插件的仓库地址

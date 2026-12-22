@@ -58,10 +58,10 @@
         "description": "让插件决定哪些回复要引用",
         "type": "bool",
         "default": true,
-        "hint": "开启后代替 AstrBot 自带的引用回复：隔得久、说得长、信息多的才引用，水消息不引用。只管模型的回复，不额外花话费。流式输出时不生效。"
+        "hint": "开启后代替 AstrBot 自带的引用回复：隔得久、说得长、信息多的更容易引用，水消息不引用，带一点随机。只管模型的回复，不额外花话费。流式输出时不生效。"
       },
       "sensitivity": {
-        "description": "引用的多少",
+        "description": "信息多的话有多容易引用",
         "type": "string",
         "options": [
           "少",
@@ -69,17 +69,25 @@
           "多"
         ],
         "default": "中",
-        "hint": "按提问、数字、英文链接、字数、分句这些算信息量。少：信息很多才引用；多：有一点内容就引用。"
+        "hint": "有提问、数字、英文、链接或者分了好几句，会当成多说了几个字来算。选多就加得多，更容易引用。"
       },
       "long_wait_seconds": {
-        "description": "隔了多少秒才回复就引用",
+        "description": "隔了大约多少秒才回复就引用",
         "type": "int",
-        "default": 60
+        "default": 60,
+        "hint": "每次会上下浮动一些，60 就是在 42 到 90 秒之间随机。"
       },
-      "long_text_chars": {
-        "description": "一条消息超过多少字就引用",
+      "text_chars_min": {
+        "description": "引用字数的随机范围：最少",
         "type": "int",
-        "default": 40
+        "default": 8,
+        "hint": "每条消息都在最少和最多之间随机抽一个数，超过这个字数就引用。所以话越长越容易引用。"
+      },
+      "text_chars_max": {
+        "description": "引用字数的随机范围：最多",
+        "type": "int",
+        "default": 30,
+        "hint": "想少引用一些就把两个数都调大。刚引用过一次时，下一条会稍微难一点。"
       },
       "include_group": {
         "description": "群聊也用这套规则",

@@ -1,4 +1,5 @@
-"""智能引用：按隔了多久、说得多长、信息多不多，决定这次回复要不要引用。只看规则，不调用模型。"""
+"""智能引用：按隔了多久、说得多长、信息多不多，带点随机地决定要不要引用。只看规则，不调用模型。"""
+import random
 import re
 import time
 from dataclasses import dataclass
@@ -6,8 +7,10 @@ from dataclasses import dataclass
 from astrbot.api import logger
 from astrbot.api.message_components import At, Image, Plain, Reply
 
-# 引用需要的信息分，分数越低越爱引用
-THRESHOLDS = {"少": 3, "中": 2, "多": 1}
+# 每一分信息量相当于多说了几个字，越大越爱引用
+POINT_CHARS = {"少": 2, "中": 4, "多": 7}
+NEWER_CHARS = 8  # 对方后面又说了别的，相当于多说这么多字
+REPEAT_CHARS = 6  # 上一次回复刚引用过，这次的门槛提高这么多字
 # 水消息隔了这么久才得到回复时还是引用一下，不然看不出在回哪句
 STALE_SECONDS = 1800
 
@@ -57,37 +60,40 @@ def is_water(text: str) -> bool:
 
 
 def info_score(text: str) -> int:
-    """信息密度：不重复的字多、有提问、有数字英文链接、分了好几句，各加分"""
-    core = _core(text)
-    variety = len(set(core.lower()))
-    clauses = [c for c in re.split(r"[，。！？；、,.!?;\n]+", text) if len(_core(c)) >= 2]
+    """信息密度：有链接加 2 分，有提问、有数字或英文、分了好几句各加 1 分"""
+    clauses = [c for c in re.split(r"[，。！？；、,.!?;\n]+", _URL.sub("", text)) if len(_core(c)) >= 2]
     return (
-        (variety >= 12)
-        + (variety >= 24)
+        2 * bool(_URL.search(text))
         + bool(_QUESTION.search(text.strip()))
-        + bool(_URL.search(text) or re.search(r"\d{2,}|\d[点号月日块元个次%]|[A-Za-z]{3,}", text))
+        + bool(re.search(r"\d{2,}|\d[点号月日块元个次%]|[A-Za-z]{3,}", _URL.sub("", text)))
         + (len(clauses) >= 3)
     )
 
 
-def choose_quote(said, cfg, newer=False, now=None):
+def _chars_range(cfg):
+    low, high = int(cfg.get("text_chars_min", 8)), int(cfg.get("text_chars_max", 30))
+    return min(low, high), max(low, high)
+
+
+def choose_quote(said, cfg, newer=False, just_quoted=False, now=None, rng=random):
     """返回要引用的消息 ID，不引用返回空。said 是这次回复对应的一条或几条原消息，
-    newer 表示这之后用户又发了别的话"""
+    newer 表示这之后用户又发了别的话，just_quoted 表示上一次回复刚引用过。
+    每次都重新抽一个字数门槛，所以话越长、信息越多越容易引用，但没有固定的界线"""
     said = [s for s in said if s.id]
     if not said:
         return ""
     now = time.time() if now is None else now
     # 合并过的一批里，挑信息最多的那条来判断
-    best = max(said, key=lambda s: (not is_water(s.text), info_score(s.text), len(_core(s.text))))
+    point = POINT_CHARS.get(cfg.get("sensitivity", "中"), 4)
+    weight = lambda s: len(_core(s.text)) + point * info_score(s.text)
+    best = max(said, key=lambda s: (not is_water(s.text), weight(s)))
     waited = now - max(s.time for s in said)
     if is_water(best.text):
         return best.id if waited >= STALE_SECONDS else ""
-    if waited >= float(cfg.get("long_wait_seconds", 60)):
+    if waited >= float(cfg.get("long_wait_seconds", 60)) * rng.uniform(0.7, 1.5):
         return best.id
-    if len(_core(best.text)) >= int(cfg.get("long_text_chars", 40)):
-        return best.id
-    need = THRESHOLDS.get(cfg.get("sensitivity", "中"), 2)
-    return best.id if info_score(best.text) + bool(newer) >= need else ""
+    need = rng.uniform(*_chars_range(cfg)) + REPEAT_CHARS * bool(just_quoted)
+    return best.id if weight(best) + NEWER_CHARS * bool(newer) >= need else ""
 
 
 def install(event, decide) -> None:

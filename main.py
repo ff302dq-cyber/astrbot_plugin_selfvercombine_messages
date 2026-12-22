@@ -343,13 +343,14 @@ class MessageBuffer:
             self.buffer_pool.clear()
 
 
-@register("combine_messages", "合并消息", "合并连发的消息，挑着引用回复", "2.5.0")
+@register("combine_messages", "合并消息", "合并连发的消息，挑着引用回复", "2.6.0")
 class CombineMessagesPlugin(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
         self.config = config
         self.message_buffer = MessageBuffer(context)  # 改为实例属性
         self._last_said: dict[str, str] = {}  # 每个人最近发的一条消息，用来判断后面有没有新话
+        self._just_quoted: dict[str, bool] = {}  # 上一次回复有没有引用，避免条条都引用
         self._sync_settings()
 
     def _number(self, key: str, default: float, low: float, high: float) -> float:
@@ -693,6 +694,8 @@ class CombineMessagesPlugin(Star):
 
         def decide() -> str:
             newer = self._last_said.get(session) not in (None, *(s.id for s in said))
-            return quote.choose_quote(said, cfg, newer)
+            quote_id = quote.choose_quote(said, cfg, newer, self._just_quoted.get(session, False))
+            self._just_quoted[session] = bool(quote_id)
+            return quote_id
 
         quote.install(event, decide)

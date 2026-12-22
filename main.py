@@ -270,7 +270,8 @@ class MessageBuffer:
                 new_message_obj.message_str = merged_str
                 new_message_obj.message = components
                 new_message_obj.timestamp = int(time.time())
-                new_message_obj.message_id = ""
+                # 用最后一条的真实编号，核心的引用回复、贴表情这些功能才找得到原消息。
+                new_message_obj.message_id = entries[-1]["id"]
                 event_args = {
                     "message_str": merged_str,
                     "message_obj": new_message_obj,
@@ -343,7 +344,7 @@ class MessageBuffer:
             self.buffer_pool.clear()
 
 
-@register("combine_messages", "合并消息", "合并连发的消息，挑着引用回复", "2.6.0")
+@register("combine_messages", "合并消息", "合并连发的消息，挑着引用回复", "2.6.1")
 class CombineMessagesPlugin(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
@@ -678,12 +679,16 @@ class CombineMessagesPlugin(Star):
     async def smart_quote(self, event: AstrMessageEvent, *args, **kwargs):
         """模型的回复发出去之前，看看要不要引用用户的话"""
         cfg = self.config.get("quote_config") or {}
-        if not cfg.get("enabled", True):
-            return
-        if not event.is_private_chat() and not cfg.get("include_group", False):
-            return
         result = event.get_result()
         if result is None or not result.is_llm_result():
+            return
+        if not cfg.get("enabled", True) or (
+            not event.is_private_chat() and not cfg.get("include_group", False)
+        ):
+            # 引不引用听 AstrBot 的，只在合并过的一批里挑信息最多的那条来引用。
+            batch = event.get_extra("combined_said")
+            if batch:
+                quote.install(event, lambda: quote.best_id(batch, cfg), follow_core=True)
             return
         said = event.get_extra("combined_said") or [quote.Said(
             str(event.message_obj.message_id or ""),

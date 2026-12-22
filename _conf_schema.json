@@ -93,7 +93,7 @@
         "description": "群聊也用这套规则",
         "type": "bool",
         "default": false,
-        "hint": "关闭时群聊照旧按 AstrBot 自带的引用设置来。"
+        "hint": "关闭时群聊按 AstrBot 自带的引用设置来：那边开着，艾特 bot 就每次都引用。打开这里则改成挑着引用。"
       }
     }
   }

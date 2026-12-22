@@ -75,6 +75,17 @@ def _chars_range(cfg):
     return min(low, high), max(low, high)
 
 
+def _best(said, cfg):
+    """一批消息里信息最多的那条"""
+    point = POINT_CHARS.get(cfg.get("sensitivity", "中"), 4)
+    return max(said, key=lambda s: (not is_water(s.text), len(_core(s.text)) + point * info_score(s.text)))
+
+
+def best_id(said, cfg) -> str:
+    said = [s for s in said if s.id]
+    return _best(said, cfg).id if said else ""
+
+
 def choose_quote(said, cfg, newer=False, just_quoted=False, now=None, rng=random):
     """返回要引用的消息 ID，不引用返回空。said 是这次回复对应的一条或几条原消息，
     newer 表示这之后用户又发了别的话，just_quoted 表示上一次回复刚引用过。
@@ -85,20 +96,20 @@ def choose_quote(said, cfg, newer=False, just_quoted=False, now=None, rng=random
     now = time.time() if now is None else now
     # 合并过的一批里，挑信息最多的那条来判断
     point = POINT_CHARS.get(cfg.get("sensitivity", "中"), 4)
-    weight = lambda s: len(_core(s.text)) + point * info_score(s.text)
-    best = max(said, key=lambda s: (not is_water(s.text), weight(s)))
+    best = _best(said, cfg)
     waited = now - max(s.time for s in said)
     if is_water(best.text):
         return best.id if waited >= STALE_SECONDS else ""
     if waited >= float(cfg.get("long_wait_seconds", 60)) * rng.uniform(0.7, 1.5):
         return best.id
     need = rng.uniform(*_chars_range(cfg)) + REPEAT_CHARS * bool(just_quoted)
-    return best.id if weight(best) + NEWER_CHARS * bool(newer) >= need else ""
+    return best.id if len(_core(best.text)) + point * info_score(best.text) + NEWER_CHARS * bool(newer) >= need else ""
 
 
-def install(event, decide) -> None:
+def install(event, decide, follow_core=False) -> None:
     """接管这次回复的引用：第一条文字或图片发出去之前才判断，之后的分段不再引用。
-    核心自带的引用回复也在这里一起拿掉，由插件说了算。"""
+    核心自带的引用回复也在这里一起拿掉，由插件说了算。
+    follow_core 为真时只换引用的对象，引不引用仍听核心的。"""
     if event.get_extra("smart_quote_installed"):
         return
     event.set_extra("smart_quote_installed", True)
@@ -110,11 +121,12 @@ def install(event, decide) -> None:
         nonlocal done
         chain = getattr(message, "chain", None)
         if chain and all(isinstance(c, (Plain, Image, Reply, At)) for c in chain):
+            core_quoted = any(isinstance(c, Reply) and str(c.id) in ("", own_id) for c in chain)
             chain = [c for c in chain if not (isinstance(c, Reply) and str(c.id) in ("", own_id))]
             if not done and any(isinstance(c, (Plain, Image)) for c in chain):
                 done = True
                 try:
-                    quote_id = decide()
+                    quote_id = decide() if core_quoted or not follow_core else ""
                 except Exception as e:
                     logger.warning(f"[消息合并] 判断是否引用时出错，这次不引用: {e}")
                     quote_id = ""

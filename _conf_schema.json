@@ -2,12 +2,14 @@
   "enabled": {
     "description": "是否启用消息合并",
     "type": "bool",
-    "default": true
+    "default": true,
+    "hint": "只想关掉合并、保留智能引用时，关这个开关就行，别停用整个插件。"
   },
   "interval_time": {
     "description": "合并消息的最大间隔（秒）",
     "type": "float",
-    "default": 3
+    "default": 3,
+    "hint": "对方停下来这么久才算说完，再一起发给模型。打字慢的人多就调大，比如 5 到 8，可以减少一段话被拆成两次回复。"
   },
   "initial_delay": {
     "description": "首次消息后的延迟（秒）",
@@ -47,5 +49,44 @@
     "type": "bool",
     "default": true,
     "hint": "连发几句还在等待合并时撤回其中一句，只把这句摘掉，其余照常发给模型；全撤光则这批不回复。"
+  },
+  "quote_config": {
+    "description": "智能引用回复",
+    "type": "object",
+    "items": {
+      "enabled": {
+        "description": "让插件决定哪些回复要引用",
+        "type": "bool",
+        "default": true,
+        "hint": "开启后代替 AstrBot 自带的引用回复：隔得久、说得长、信息多的才引用，水消息不引用。只管模型的回复，不额外花话费。流式输出时不生效。"
+      },
+      "sensitivity": {
+        "description": "引用的多少",
+        "type": "string",
+        "options": [
+          "少",
+          "中",
+          "多"
+        ],
+        "default": "中",
+        "hint": "按提问、数字、英文链接、字数、分句这些算信息量。少：信息很多才引用；多：有一点内容就引用。"
+      },
+      "long_wait_seconds": {
+        "description": "隔了多少秒才回复就引用",
+        "type": "int",
+        "default": 60
+      },
+      "long_text_chars": {
+        "description": "一条消息超过多少字就引用",
+        "type": "int",
+        "default": 40
+      },
+      "include_group": {
+        "description": "群聊也用这套规则",
+        "type": "bool",
+        "default": false,
+        "hint": "关闭时群聊照旧按 AstrBot 自带的引用设置来。"
+      }
+    }
   }
 }

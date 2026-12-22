@@ -1,17 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <!-- 底：圆 -->
-  <circle cx="256" cy="256" r="240" fill="#6C63E8"/>
-  <g transform="translate(-14 -18)">
-  <!-- 消息气泡 -->
-  <path fill="#FFFFFF" d="M 150 128 H 362 A 46 46 0 0 1 408 174 V 286 A 46 46 0 0 1 362 332 H 214 L 160 374 V 332 H 150 A 46 46 0 0 1 104 286 V 174 A 46 46 0 0 1 150 128 Z"/>
-  <!-- 文字条 -->
-  <rect x="150" y="186" width="180" height="26" rx="13" fill="#D9D6FB"/>
-  <rect x="150" y="242" width="118" height="26" rx="13" fill="#D9D6FB"/>
-  <!-- 贴上去的小表情：底色圆做缺口，再放薄荷绿圆 -->
-  <circle cx="362" cy="340" r="86" fill="#6C63E8"/>
-  <circle cx="362" cy="340" r="66" fill="#6FE0C6"/>
-  <circle cx="338" cy="326" r="10" fill="#3F3A99"/>
-  <circle cx="386" cy="326" r="10" fill="#3F3A99"/>
-  <path d="M 336 352 Q 362 380 388 352" fill="none" stroke="#3F3A99" stroke-width="12" stroke-linecap="round"/>
-  </g>
+  <!-- 底：浅米色圆角矩形 -->
+  <rect width="512" height="512" rx="116" fill="#F4EDE1"/>
+  <!-- 后面两条叠着的消息 -->
+  <rect x="150" y="92" width="212" height="120" rx="44" fill="#F2B8BC"/>
+  <rect x="112" y="122" width="288" height="140" rx="54" fill="#F4EDE1"/>
+  <rect x="120" y="134" width="272" height="130" rx="50" fill="#C3AD88"/>
+  <!-- 合成的一条大消息 -->
+  <path fill="#F4EDE1" d="M 140 166 H 372 A 64 64 0 0 1 436 230 V 330 H 76 V 230 A 64 64 0 0 1 140 166 Z"/>
+  <path fill="#A59F96" d="M 142 180 H 370 A 56 56 0 0 1 426 236 V 314 A 56 56 0 0 1 370 370 H 236 L 166 422 Q 150 433 150 414 V 370 H 142 A 56 56 0 0 1 86 314 V 236 A 56 56 0 0 1 142 180 Z"/>
+  <!-- 引号 -->
+  <path fill="#F4EDE1" transform="translate(26 0)" d="M 176 236 H 206 A 14 14 0 0 1 220 250 V 278 Q 220 316 184 322 Q 172 323 172 312 Q 172 304 180 301 Q 190 297 191 288 H 176 A 14 14 0 0 1 162 274 V 250 A 14 14 0 0 1 176 236 Z"/>
+  <path fill="#F2B8BC" transform="translate(104 0)" d="M 176 236 H 206 A 14 14 0 0 1 220 250 V 278 Q 220 316 184 322 Q 172 323 172 312 Q 172 304 180 301 Q 190 297 191 288 H 176 A 14 14 0 0 1 162 274 V 250 A 14 14 0 0 1 176 236 Z"/>
 </svg>

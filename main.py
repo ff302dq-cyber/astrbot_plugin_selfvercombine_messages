@@ -13,6 +13,8 @@ from astrbot.core.star.filter.command_group import CommandGroupFilter
 from astrbot.core.star.star_handler import star_handlers_registry
 from astrbot.api import AstrBotConfig
 
+from . import quote
+
 
 # 图片只在文本中占位；实际图片数据通过 Image 组件交给 AstrBot。
 async def recognize_image_content(image: Image) -> str:
@@ -24,9 +26,16 @@ async def snapshot_component(component: BaseMessageComponent) -> BaseMessageComp
     """在原事件结束前保存图片字节，避免合并时引用已被清理的临时文件。"""
     cloned = copy.deepcopy(component)
     if isinstance(component, Image):
-        encoded = await component.convert_to_base64()
+        try:
+            encoded = await component.convert_to_base64()
+        except Exception as exc:
+            logger.warning(f"图片缓存失败: {type(exc).__name__}")
+            encoded = ""
         if not encoded:
-            raise ValueError("图片数据为空，无法安全缓存")
+            # 不能因为一张图就把整条退回原流程，否则它和正在等的那批会各回复一遍。
+            # 网络图片留给核心再试一次，本地临时图等到合并时已经没了，用文字占位。
+            source = component.url or component.file or ""
+            return cloned if source.startswith(("http://", "https://")) else Plain("[图片]")
         cloned.file = f"base64://{encoded}"
         # convert_to_file_path 优先使用 url，不能留下原来的临时路径。
         cloned.url = None
@@ -64,6 +73,9 @@ async def recognize_file_content(file: File) -> str:
     return f"[文件:{file_name}]({file_url})" if file_url else f"[文件:{file_name}]"
 
 
+DUPLICATE_SECONDS = 60
+
+
 class MessageBuffer:
     def __init__(self, context=None):
         self.buffer_pool: dict[str, dict] = {}
@@ -71,6 +83,55 @@ class MessageBuffer:
         self.interval_time = 3
         self.initial_delay = 0.5  # 新增初始强制延迟
         self.context = context
+        self._merged_keys: dict[tuple, float] = {}  # 最近合并过的消息，防止平台重复上报
+
+    @staticmethod
+    def message_key(event: AstrMessageEvent) -> tuple | None:
+        msg_id = str(getattr(event.message_obj, "message_id", "") or "")
+        if not msg_id:
+            return None
+        return (str(event.get_self_id()), str(event.get_group_id() or ""),
+                str(event.get_sender_id()), msg_id)
+
+    def is_duplicate(self, event: AstrMessageEvent) -> bool:
+        """同一条消息一分钟内又来一次。登记和检查一起做，两条同时到也只放行一条。"""
+        now = time.time()
+        self._merged_keys = {
+            k: t for k, t in self._merged_keys.items() if now - t < DUPLICATE_SECONDS
+        }
+        key = self.message_key(event)
+        if key is None:
+            return False
+        if key in self._merged_keys:
+            return True
+        self._merged_keys[key] = now
+        return False
+
+    def forget(self, event: AstrMessageEvent) -> None:
+        self._merged_keys.pop(self.message_key(event), None)
+
+    def drop_group_records(self, entries: list[dict]) -> None:
+        """AstrBot 的群聊上下文已经逐条记过这批原消息，合并后的又会再记一条。
+        把逐条的撤掉，不然模型会在群聊记录和提问里各看到一遍。"""
+        ids = {e["event"].get_extra("_group_context_record_id") for e in entries} - {None}
+        if not ids or not self.context:
+            return
+        try:
+            for star in self.context.get_all_stars():
+                group_context = getattr(getattr(star, "star_cls", None), "group_chat_context", None)
+                if group_context is None:
+                    continue
+                umo = entries[-1]["event"].unified_msg_origin
+                records = group_context.raw_records.get(umo)
+                record_ids = group_context._record_ids.get(umo)
+                if not records or not record_ids or len(records) != len(record_ids):
+                    continue
+                for i in range(len(record_ids) - 1, -1, -1):
+                    if record_ids[i] in ids:
+                        del records[i]
+                        del record_ids[i]
+        except Exception as exc:
+            logger.debug(f"整理群聊上下文失败，不影响合并: {exc}")
 
     def get_session_id(self, event: AstrMessageEvent) -> str:
         # 同一个人给不同平台实例发图时，不能共享同一个合并缓存。
@@ -230,7 +291,13 @@ class MessageBuffer:
                     new_event.set_extra("combine_authorized_wake", should_wake)
                     # 撤回同步插件靠它把回复和原消息对上。
                     new_event.set_extra("combined_message_ids", msg_ids)
+                    # 智能引用靠它挑出最值得引用的那条。
+                    new_event.set_extra("combined_said", [
+                        quote.Said(e["id"], quote.plain_text(e["components"]), quote.sent_time(e["event"]))
+                        for e in entries
+                    ])
                 if self.context:
+                    self.drop_group_records(entries)
                     self.context.get_event_queue().put_nowait(new_event)
                     logger.info("已将合并的多媒体消息推入事件队列以供LLM处理。")
                 else:
@@ -276,19 +343,36 @@ class MessageBuffer:
             self.buffer_pool.clear()
 
 
-@register("combine_messages", "合并消息", "自动合并连续消息，防止刷屏", "2.3.0")
+@register("combine_messages", "合并消息", "合并连发的消息，挑着引用回复", "2.5.0")
 class CombineMessagesPlugin(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
         self.config = config
-        self.enabled = True
-        self.interval_time = 3
-        self.initial_delay = 0.5
         self.message_buffer = MessageBuffer(context)  # 改为实例属性
+        self._last_said: dict[str, str] = {}  # 每个人最近发的一条消息，用来判断后面有没有新话
+        self._sync_settings()
+
+    def _number(self, key: str, default: float, low: float, high: float) -> float:
+        try:
+            return min(max(float(self.config.get(key, default)), low), high)
+        except (TypeError, ValueError):
+            return default
+
+    def _sync_settings(self) -> None:
+        """每次都读后台的最新设置"""
+        self.enabled = bool(self.config.get("enabled", True))
+        self.interval_time = self._number("interval_time", 3, 0.1, 60)
+        self.initial_delay = self._number("initial_delay", 0.5, 0, 10)
+        self.message_buffer.interval_time = self.interval_time
+        self.message_buffer.initial_delay = self.initial_delay
+
+    def _save_setting(self, key: str, value) -> None:
+        """指令改的设置写回后台，重启后也还在"""
+        self.config[key] = value
+        self.config.save_config()
+        self._sync_settings()
 
     async def initialize(self):
-        self.message_buffer.interval_time = self.interval_time
-        self.message_buffer.initial_delay = getattr(self, "initial_delay", 0.5)
         self.message_buffer.context = self.context
         logger.info("消息合并插件已初始化")
 
@@ -351,10 +435,10 @@ class CombineMessagesPlugin(Star):
                         continue
                     for f in getattr(handler, "event_filters", []):
                         if isinstance(f, CommandFilter):
-                            command_names.add(f.command_name)
+                            command_names.update([f.command_name, *(f.alias or ())])
                             break
                         elif isinstance(f, CommandGroupFilter):
-                            command_names.add(f.group_name)
+                            command_names.update([f.group_name, *(f.alias or ())])
                             break
         except Exception as e:
             logger.error(f"获取命令名失败: {e}")
@@ -388,9 +472,10 @@ class CombineMessagesPlugin(Star):
                     return True
         return False
 
+    @filter.permission_type(filter.PermissionType.ADMIN)
     @filter.command("combine_on")
     async def enable_combine(self, event: AstrMessageEvent):
-        self.enabled = True
+        self._save_setting("enabled", True)
         logger.info("已开启消息合并功能")
         try:
             await event.send(MessageChain([Plain("已开启消息合并功能")]))
@@ -398,9 +483,10 @@ class CombineMessagesPlugin(Star):
             logger.error(f"回复消息失败: {e}")
             yield event.plain_result("已开启消息合并功能")
 
+    @filter.permission_type(filter.PermissionType.ADMIN)
     @filter.command("combine_off")
     async def disable_combine(self, event: AstrMessageEvent):
-        self.enabled = False
+        self._save_setting("enabled", False)
         logger.info("已关闭消息合并功能")
         try:
             await event.send(MessageChain([Plain("已关闭消息合并功能")]))
@@ -408,6 +494,7 @@ class CombineMessagesPlugin(Star):
             logger.error(f"回复消息失败: {e}")
             yield event.plain_result("已关闭消息合并功能")
 
+    @filter.permission_type(filter.PermissionType.ADMIN)
     @filter.command("combine_interval")
     async def set_interval(self, event: AstrMessageEvent):
         try:
@@ -415,8 +502,7 @@ class CombineMessagesPlugin(Star):
             if len(args) > 1:
                 interval = float(args[1])
                 interval = min(max(interval, 0.1), 10)
-                self.interval_time = interval
-                self.message_buffer.interval_time = interval  # 使用实例属性
+                self._save_setting("interval_time", interval)
                 response = f"已设置消息合并间隔为 {interval} 秒"
             else:
                 response = f"当前消息合并间隔为 {self.interval_time} 秒"
@@ -436,6 +522,7 @@ class CombineMessagesPlugin(Star):
                 logger.error(f"回复消息失败: {e2}")
                 yield event.plain_result(error_msg)
 
+    @filter.permission_type(filter.PermissionType.ADMIN)
     @filter.command("combine_delay")
     async def set_delay(self, event: AstrMessageEvent):
         try:
@@ -443,8 +530,7 @@ class CombineMessagesPlugin(Star):
             if len(args) > 1:
                 delay = float(args[1])
                 delay = min(max(delay, 0.1), 2)
-                self.initial_delay = delay
-                self.message_buffer.initial_delay = delay  # 使用实例属性
+                self._save_setting("initial_delay", delay)
                 response = f"已设置初始强制延迟为 {delay} 秒"
             else:
                 response = (
@@ -494,6 +580,8 @@ class CombineMessagesPlugin(Star):
             if not allowed:
                 event.stop_event()
             return
+        self._sync_settings()
+        self._last_said[self.message_buffer.get_session_id(event)] = str(event.message_obj.message_id or "")
         if (
             hasattr(event.message_obj, "message_id")
             and isinstance(event.message_obj.message_id, str)
@@ -511,6 +599,18 @@ class CombineMessagesPlugin(Star):
             # 命令/前缀跳过合并和缓存失败的分支也不能沿用引用唤醒标记。
             # 已注册命令仍由核心选中的 handler 正常执行。
             event.is_at_or_wake_command = should_wake
+
+        # 别的插件已经回过这条了，再合并推一次就会说两遍。
+        result = event.get_result()
+        if getattr(event, "_has_send_oper", False) or (result is not None and result.chain):
+            return
+        # 核心已经认出这是指令（别名、指令组都算），交给对应插件处理。
+        if any(
+            isinstance(f, (CommandFilter, CommandGroupFilter))
+            for handler in event.get_extra("activated_handlers") or []
+            for f in handler.event_filters
+        ):
+            return
 
         msg_text = event.message_str.strip()
         all_commands = self.get_all_command_names()
@@ -556,9 +656,14 @@ class CombineMessagesPlugin(Star):
                 components_to_merge.append(comp)
 
         if components_to_merge:
+            if self.message_buffer.is_duplicate(event):
+                logger.info(f"平台重复上报了同一条消息，已忽略: {event.message_obj.message_id}")
+                event.stop_event()
+                return
             try:
                 await self.message_buffer.add_components(event, components_to_merge, should_wake)
             except Exception as exc:
+                self.message_buffer.forget(event)
                 # 不终止原事件，让 AstrBot 继续处理，避免合并失败时吞掉消息。
                 logger.warning(
                     "消息合并缓存失败（%s），本条消息交回原流程处理。",
@@ -567,3 +672,27 @@ class CombineMessagesPlugin(Star):
                 return
             logger.info(f"消息已缓存用于合并: {event.get_message_outline()[:30]}...")
             event.stop_event()
+
+    @filter.on_decorating_result(priority=100000)
+    async def smart_quote(self, event: AstrMessageEvent, *args, **kwargs):
+        """模型的回复发出去之前，看看要不要引用用户的话"""
+        cfg = self.config.get("quote_config") or {}
+        if not cfg.get("enabled", True):
+            return
+        if not event.is_private_chat() and not cfg.get("include_group", False):
+            return
+        result = event.get_result()
+        if result is None or not result.is_llm_result():
+            return
+        said = event.get_extra("combined_said") or [quote.Said(
+            str(event.message_obj.message_id or ""),
+            quote.plain_text(event.message_obj.message),
+            quote.sent_time(event),
+        )]
+        session = self.message_buffer.get_session_id(event)
+
+        def decide() -> str:
+            newer = self._last_said.get(session) not in (None, *(s.id for s in said))
+            return quote.choose_quote(said, cfg, newer)
+
+        quote.install(event, decide)
